@@ -1,0 +1,1405 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
+local Camera = workspace.CurrentCamera
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+if playerGui:FindFirstChild("MiniHubUI") then
+	playerGui.MiniHubUI:Destroy()
+end
+if playerGui:FindFirstChild("MiniHubESPOverlay") then
+	playerGui.MiniHubESPOverlay:Destroy()
+end
+
+local PALETTE = {
+	Color3.fromRGB(255, 75, 75),
+	Color3.fromRGB(70, 230, 130),
+	Color3.fromRGB(255, 195, 55),
+	Color3.fromRGB(115, 195, 255),
+	Color3.fromRGB(215, 110, 255),
+	Color3.fromRGB(255, 125, 65),
+	Color3.fromRGB(80, 235, 225),
+	Color3.fromRGB(255, 255, 255)
+}
+
+local CONFIG = {
+	ESP_MaxDist = 1500,
+	ESP_MinDist = 100,
+	ESP_LimitDist = 5000,
+	Tracer_X = 5,
+	Tracer_Y = 4,
+	Tracer_Above_Head = 2.2,
+	Boss_Size_Threshold = 9.5,
+	ColorIndex_Enemy = 1,
+	ColorIndex_Ally = 2,
+	ColorIndex_Boss = 3,
+	XRay_Transparency = 0.78
+}
+
+local NOCLIP_MODES = { "SOFT", "FULL" }
+local NOCLIP_LABELS = {
+	SOFT = "Nhẹ (Thân)",
+	FULL = "Mạnh (Tất cả)"
+}
+
+local state = {
+	Noclip = false,
+	Noclip_Mode = "SOFT",
+	XRay = false,
+	ESP = false,
+	ESP_Team = true,
+	ESP_Name = true,
+	ESP_Distance = true,
+	ESP_Highlight = true,
+	ESP_Box = true,
+	ESP_Tracer = true,
+	ESP_SmallChar = true,
+	ESP_BigChar = true
+}
+
+local SAVE_FILE = "MiniHub_v1_2_Config.json"
+local hasFileIO = (typeof(writefile) == "function" and typeof(readfile) == "function" and typeof(isfile) == "function")
+local envCache = (typeof(getgenv) == "function") and getgenv() or _G
+
+local uiPos = {
+	IconX = nil,
+	IconY = nil,
+	MenuX = nil,
+	MenuY = nil
+}
+
+local function buildSavePayload()
+	return {
+		config = {
+			ESP_MaxDist = CONFIG.ESP_MaxDist,
+			Tracer_X = CONFIG.Tracer_X,
+			Tracer_Y = CONFIG.Tracer_Y,
+			Tracer_Above_Head = CONFIG.Tracer_Above_Head,
+			Boss_Size_Threshold = CONFIG.Boss_Size_Threshold,
+			ColorIndex_Enemy = CONFIG.ColorIndex_Enemy,
+			ColorIndex_Ally = CONFIG.ColorIndex_Ally,
+			ColorIndex_Boss = CONFIG.ColorIndex_Boss,
+			XRay_Transparency = CONFIG.XRay_Transparency
+		},
+		state = {
+			Noclip = state.Noclip,
+			Noclip_Mode = state.Noclip_Mode,
+			XRay = state.XRay,
+			ESP = state.ESP,
+			ESP_Team = state.ESP_Team,
+			ESP_Name = state.ESP_Name,
+			ESP_Distance = state.ESP_Distance,
+			ESP_Highlight = state.ESP_Highlight,
+			ESP_Box = state.ESP_Box,
+			ESP_Tracer = state.ESP_Tracer,
+			ESP_SmallChar = state.ESP_SmallChar,
+			ESP_BigChar = state.ESP_BigChar
+		},
+		uiPos = uiPos
+	}
+end
+
+local function saveAllData()
+	local payload = buildSavePayload()
+	envCache._MiniHubSavedData = payload
+	if hasFileIO then
+		pcall(function()
+			writefile(SAVE_FILE, HttpService:JSONEncode(payload))
+		end)
+	end
+end
+
+local function loadAllData()
+	local decoded = nil
+	if hasFileIO then
+		pcall(function()
+			if isfile(SAVE_FILE) then
+				local raw = readfile(SAVE_FILE)
+				decoded = HttpService:JSONDecode(raw)
+			end
+		end)
+	end
+	if type(decoded) ~= "table" and type(envCache._MiniHubSavedData) == "table" then
+		decoded = envCache._MiniHubSavedData
+	end
+	if type(decoded) ~= "table" then return end
+
+	if type(decoded.config) == "table" then
+		if type(decoded.config.ESP_MaxDist) == "number" then
+			CONFIG.ESP_MaxDist = math.clamp(math.floor(decoded.config.ESP_MaxDist + 0.5), CONFIG.ESP_MinDist, CONFIG.ESP_LimitDist)
+		end
+		if type(decoded.config.Tracer_X) == "number" then
+			CONFIG.Tracer_X = math.clamp(math.floor(decoded.config.Tracer_X + 0.5), -100, 100)
+		end
+		if type(decoded.config.Tracer_Y) == "number" then
+			CONFIG.Tracer_Y = math.clamp(math.floor(decoded.config.Tracer_Y + 0.5), -100, 100)
+		end
+		if type(decoded.config.Tracer_Above_Head) == "number" then
+			CONFIG.Tracer_Above_Head = math.clamp(decoded.config.Tracer_Above_Head, 0.5, 8)
+		end
+		if type(decoded.config.Boss_Size_Threshold) == "number" then
+			CONFIG.Boss_Size_Threshold = math.clamp(decoded.config.Boss_Size_Threshold, 3, 80)
+		end
+		if type(decoded.config.ColorIndex_Enemy) == "number" then
+			CONFIG.ColorIndex_Enemy = math.clamp(math.floor(decoded.config.ColorIndex_Enemy), 1, #PALETTE)
+		end
+		if type(decoded.config.ColorIndex_Ally) == "number" then
+			CONFIG.ColorIndex_Ally = math.clamp(math.floor(decoded.config.ColorIndex_Ally), 1, #PALETTE)
+		end
+		if type(decoded.config.ColorIndex_Boss) == "number" then
+			CONFIG.ColorIndex_Boss = math.clamp(math.floor(decoded.config.ColorIndex_Boss), 1, #PALETTE)
+		end
+		if type(decoded.config.XRay_Transparency) == "number" then
+			CONFIG.XRay_Transparency = math.clamp(decoded.config.XRay_Transparency, 0.2, 0.95)
+		end
+	end
+
+	if type(decoded.state) == "table" then
+		for k, v in pairs(decoded.state) do
+			if type(v) == "boolean" and state[k] ~= nil then
+				state[k] = v
+			elseif k == "Noclip_Mode" and type(v) == "string" and NOCLIP_LABELS[v] then
+				state.Noclip_Mode = v
+			end
+		end
+	end
+
+	if type(decoded.uiPos) == "table" then
+		if type(decoded.uiPos.IconX) == "number" then uiPos.IconX = decoded.uiPos.IconX end
+		if type(decoded.uiPos.IconY) == "number" then uiPos.IconY = decoded.uiPos.IconY end
+		if type(decoded.uiPos.MenuX) == "number" then uiPos.MenuX = decoded.uiPos.MenuX end
+		if type(decoded.uiPos.MenuY) == "number" then uiPos.MenuY = decoded.uiPos.MenuY end
+	end
+end
+
+loadAllData()
+
+local noclipConn = nil
+local espLoopConn = nil
+local xrayAddConn = nil
+local xrayCache = {}
+local espObjects = {}
+local espCharConns = {}
+local toggleUpdaters = {}
+
+local overlayGui = Instance.new("ScreenGui")
+overlayGui.Name = "MiniHubESPOverlay"
+overlayGui.ResetOnSpawn = false
+overlayGui.IgnoreGuiInset = true
+overlayGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+overlayGui.Parent = playerGui
+
+-- =========================
+-- 1. PHÂN LOẠI ĐỊCH / TA / NV TO (BOSS) & MÀU SẮC
+-- =========================
+local function isTeammate(targetPlr)
+	if targetPlr == player then return true end
+	if player.Team ~= nil and targetPlr.Team ~= nil then
+		return player.Team == targetPlr.Team
+	end
+	return false
+end
+
+local function isBigCharacter(char)
+	if not char then return false end
+	local maxAxis = 0
+
+	local hrp = char:FindFirstChild("HumanoidRootPart")
+	if hrp and hrp:IsA("BasePart") then
+		maxAxis = math.max(maxAxis, math.max(hrp.Size.X, hrp.Size.Y, hrp.Size.Z) * 2.2)
+	end
+
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if hum then
+		local hScale = hum:FindFirstChild("BodyHeightScale")
+		local wScale = hum:FindFirstChild("BodyWidthScale")
+		if hScale and hScale:IsA("NumberValue") then
+			maxAxis = math.max(maxAxis, hScale.Value * 5.0)
+		end
+		if wScale and wScale:IsA("NumberValue") then
+			maxAxis = math.max(maxAxis, wScale.Value * 4.5)
+		end
+	end
+
+	if maxAxis < CONFIG.Boss_Size_Threshold then
+		local ok, ext = pcall(function()
+			return char:GetExtentsSize()
+		end)
+		if ok and typeof(ext) == "Vector3" then
+			maxAxis = math.max(maxAxis, math.max(ext.X, ext.Y, ext.Z))
+		end
+	end
+
+	return maxAxis >= CONFIG.Boss_Size_Threshold
+end
+
+local function isCharSizeEnabled(char)
+	if isBigCharacter(char) then
+		return state.ESP_BigChar
+	else
+		return state.ESP_SmallChar
+	end
+end
+
+local function getESPTheme(targetPlr, char)
+	if isBigCharacter(char) then
+		return PALETTE[CONFIG.ColorIndex_Boss] or PALETTE[3], "[BOSS] "
+	end
+	if not state.ESP_Team then
+		return PALETTE[4], ""
+	end
+	if isTeammate(targetPlr) then
+		return PALETTE[CONFIG.ColorIndex_Ally] or PALETTE[2], "[TA] "
+	else
+		return PALETTE[CONFIG.ColorIndex_Enemy] or PALETTE[1], "[ĐỊCH] "
+	end
+end
+
+local function formatESPText(targetPlr, char, distMeters)
+	local _, prefix = getESPTheme(targetPlr, char)
+	local parts = {}
+
+	if prefix ~= "" then
+		table.insert(parts, prefix:sub(1, -2))
+	end
+	if state.ESP_Name then
+		table.insert(parts, targetPlr.DisplayName)
+	end
+	if state.ESP_Distance and distMeters ~= nil then
+		table.insert(parts, string.format("[%dm]", distMeters))
+	end
+
+	return table.concat(parts, " ")
+end
+
+-- =========================
+-- 2. LOGIC X-RAY
+-- =========================
+local function isInsideAnyCharacter(inst)
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr.Character and inst:IsDescendantOf(plr.Character) then
+			return true
+		end
+	end
+	return false
+end
+
+local function applyXRayToPart(part)
+	if not part or not part:IsA("BasePart") then return end
+	if part.Name == "HumanoidRootPart" then return end
+	if isInsideAnyCharacter(part) then return end
+	if xrayCache[part] == nil then
+		xrayCache[part] = part.LocalTransparencyModifier
+	end
+	part.LocalTransparencyModifier = math.max(xrayCache[part], CONFIG.XRay_Transparency)
+end
+
+local function restoreAllXRay()
+	for part, oldMod in pairs(xrayCache) do
+		if part and part.Parent then
+			pcall(function()
+				part.LocalTransparencyModifier = oldMod
+			end)
+		end
+	end
+	xrayCache = {}
+end
+
+local function setXRay(enabled, skipSave)
+	state.XRay = enabled
+	if toggleUpdaters["XRay"] then
+		toggleUpdaters["XRay"](enabled)
+	end
+
+	if xrayAddConn then
+		xrayAddConn:Disconnect()
+		xrayAddConn = nil
+	end
+
+	if enabled then
+		restoreAllXRay()
+		for _, desc in ipairs(workspace:GetDescendants()) do
+			if desc:IsA("BasePart") then
+				applyXRayToPart(desc)
+			end
+		end
+		xrayAddConn = workspace.DescendantAdded:Connect(function(desc)
+			if state.XRay and desc:IsA("BasePart") then
+				task.defer(function()
+					if state.XRay and desc.Parent then
+						applyXRayToPart(desc)
+					end
+				end)
+			end
+		end)
+	else
+		restoreAllXRay()
+	end
+
+	if not skipSave then
+		saveAllData()
+	end
+end
+
+-- =========================
+-- 3. LOGIC NOCLIP
+-- =========================
+local function restoreCharacterCollision(char)
+	if not char then return end
+	for _, part in ipairs(char:GetDescendants()) do
+		if part:IsA("BasePart") and (
+			part.Name == "HumanoidRootPart" or
+			part.Name == "Torso" or
+			part.Name == "UpperTorso" or
+			part.Name == "LowerTorso"
+		) then
+			part.CanCollide = true
+		end
+	end
+end
+
+local function setNoclip(enabled, skipSave)
+	state.Noclip = enabled
+	if toggleUpdaters["Noclip"] then
+		toggleUpdaters["Noclip"](enabled)
+	end
+
+	if noclipConn then
+		noclipConn:Disconnect()
+		noclipConn = nil
+	end
+
+	if enabled then
+		local lastPos = nil
+		local snapBackCount = 0
+
+		noclipConn = RunService.Stepped:Connect(function()
+			local char = player.Character
+			local hrp = char and char:FindFirstChild("HumanoidRootPart")
+			if not char or not hrp then return end
+
+			if lastPos and hrp.AssemblyLinearVelocity.Magnitude < 2 then
+				local jumpDist = (hrp.Position - lastPos).Magnitude
+				if jumpDist > 14 then
+					snapBackCount = snapBackCount + 1
+					if snapBackCount >= 3 then
+						setNoclip(false, false)
+						return
+					end
+				else
+					snapBackCount = math.max(0, snapBackCount - 1)
+				end
+			end
+			lastPos = hrp.Position
+
+			if state.Noclip_Mode == "FULL" then
+				for _, part in ipairs(char:GetDescendants()) do
+					if part:IsA("BasePart") and part.CanCollide then
+						part.CanCollide = false
+					end
+				end
+			else
+				for _, name in ipairs({ "HumanoidRootPart", "Torso", "UpperTorso", "LowerTorso" }) do
+					local bodyPart = char:FindFirstChild(name)
+					if bodyPart and bodyPart:IsA("BasePart") and bodyPart.CanCollide then
+						bodyPart.CanCollide = false
+					end
+				end
+			end
+		end)
+	else
+		restoreCharacterCollision(player.Character)
+	end
+
+	if not skipSave then
+		saveAllData()
+	end
+end
+
+-- =========================
+-- 4. LOGIC ESP
+-- =========================
+local function clearESPForPlayer(targetPlr)
+	local data = espObjects[targetPlr]
+	if data then
+		if data.highlight then data.highlight:Destroy() end
+		if data.tag then data.tag:Destroy() end
+		if data.box then data.box:Destroy() end
+		if data.tracer then data.tracer:Destroy() end
+		espObjects[targetPlr] = nil
+	end
+end
+
+local function updateBoxAndTracer(targetPlr, data, tChar, tHrp, themeColor, visibleAllowed)
+	if not data.box or not data.tracer then return end
+
+	if targetPlr == player or not state.ESP or not visibleAllowed or not tChar or not tHrp then
+		data.box.Visible = false
+		data.tracer.Visible = false
+		return
+	end
+
+	local rootPos = tHrp.Position
+	local head = tChar:FindFirstChild("Head")
+	local headTopY = head and (head.Position.Y + head.Size.Y * 0.5) or (rootPos.Y + 2.2)
+	local topY = headTopY + 0.35
+	local botY = rootPos.Y - 3.0
+
+	local topScreen, topVis = Camera:WorldToViewportPoint(Vector3.new(rootPos.X, topY, rootPos.Z))
+	local botScreen, botVis = Camera:WorldToViewportPoint(Vector3.new(rootPos.X, botY, rootPos.Z))
+
+	local aboveHeadWorld = Vector3.new(rootPos.X, headTopY + CONFIG.Tracer_Above_Head, rootPos.Z)
+	local targetScreen, targetVis = Camera:WorldToViewportPoint(aboveHeadWorld)
+
+	if state.ESP_Box and (topVis or botVis) and topScreen.Z > 0 and botScreen.Z > 0 then
+		local boxHeight = math.clamp(math.abs(botScreen.Y - topScreen.Y), 16, 600)
+		local boxWidth = math.clamp(boxHeight * 0.62, 12, 420)
+		local cx = (topScreen.X + botScreen.X) * 0.5
+		local cy = (topScreen.Y + botScreen.Y) * 0.5
+
+		data.box.Size = UDim2.fromOffset(boxWidth, boxHeight)
+		data.box.Position = UDim2.fromOffset(cx - boxWidth * 0.5, cy - boxHeight * 0.5)
+		if data.boxStroke then
+			data.boxStroke.Color = themeColor
+		end
+		data.box.Visible = true
+	else
+		data.box.Visible = false
+	end
+
+	if state.ESP_Tracer and targetVis and targetScreen.Z > 0 then
+		local viewSize = Camera.ViewportSize
+		local startX = viewSize.X * (CONFIG.Tracer_X / 100)
+		local startY = viewSize.Y * (CONFIG.Tracer_Y / 100)
+		local endX = targetScreen.X
+		local endY = targetScreen.Y
+
+		local dx = endX - startX
+		local dy = endY - startY
+		local length = math.sqrt(dx * dx + dy * dy)
+
+		if length > 2 then
+			local angleDeg = math.deg(math.atan2(dy, dx))
+			data.tracer.Size = UDim2.fromOffset(length, 2)
+			data.tracer.Position = UDim2.fromOffset((startX + endX) * 0.5, (startY + endY) * 0.5)
+			data.tracer.Rotation = angleDeg
+			data.tracer.BackgroundColor3 = themeColor
+			data.tracer.Visible = true
+		else
+			data.tracer.Visible = false
+		end
+	else
+		data.tracer.Visible = false
+	end
+end
+
+local function refreshSinglePlayerESP(targetPlr, myHrp)
+	if targetPlr == player then
+		clearESPForPlayer(targetPlr)
+		return
+	end
+
+	local data = espObjects[targetPlr]
+	if not data then return end
+
+	local tChar = targetPlr.Character
+	local tHrp = tChar and tChar:FindFirstChild("HumanoidRootPart")
+	local themeColor = getESPTheme(targetPlr, tChar)
+	local sizeOk = isCharSizeEnabled(tChar)
+
+	local distMeters = nil
+	if myHrp and tHrp then
+		distMeters = math.floor((tHrp.Position - myHrp.Position).Magnitude + 0.5)
+	end
+
+	local inRange = (distMeters == nil) or (distMeters <= CONFIG.ESP_MaxDist)
+	local visibleAllowed = state.ESP and sizeOk and inRange
+
+	if data.highlight then
+		data.highlight.FillColor = themeColor
+		data.highlight.OutlineColor = themeColor
+		data.highlight.Enabled = visibleAllowed and state.ESP_Highlight
+	end
+
+	if data.tag and data.label then
+		local finalText = formatESPText(targetPlr, tChar, distMeters)
+		data.label.TextColor3 = themeColor
+		data.label.Text = finalText
+		data.tag.Enabled = visibleAllowed and (finalText ~= "")
+	end
+
+	updateBoxAndTracer(targetPlr, data, tChar, tHrp, themeColor, visibleAllowed)
+end
+
+local function refreshAllESPVisuals()
+	if not state.ESP then return end
+	local myChar = player.Character
+	local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
+	for targetPlr, _ in pairs(espObjects) do
+		if targetPlr == player then
+			clearESPForPlayer(targetPlr)
+		else
+			refreshSinglePlayerESP(targetPlr, myHrp)
+		end
+	end
+end
+
+local function createESPForCharacter(targetPlr, char)
+	if not state.ESP or targetPlr == player or not char then return end
+	clearESPForPlayer(targetPlr)
+
+	local head = char:WaitForChild("Head", 3) or char:FindFirstChild("HumanoidRootPart")
+	if not head then return end
+
+	local themeColor = getESPTheme(targetPlr, char)
+
+	local hl = Instance.new("Highlight")
+	hl.Name = "MiniHubESP"
+	hl.FillColor = themeColor
+	hl.OutlineColor = themeColor
+	hl.FillTransparency = 0.72
+	hl.OutlineTransparency = 0
+	hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	hl.Enabled = state.ESP_Highlight
+	hl.Adornee = char
+	hl.Parent = char
+
+	local billboard = Instance.new("BillboardGui")
+	billboard.Name = "MiniHubTag"
+	billboard.Adornee = head
+	billboard.Size = UDim2.new(0, 210, 0, 36)
+	billboard.StudsOffset = Vector3.new(0, 2.5, 0)
+	billboard.AlwaysOnTop = true
+	billboard.Parent = head
+
+	local textLbl = Instance.new("TextLabel")
+	textLbl.Name = "InfoLabel"
+	textLbl.Size = UDim2.new(1, 0, 1, 0)
+	textLbl.BackgroundTransparency = 1
+	textLbl.TextColor3 = themeColor
+	textLbl.TextStrokeTransparency = 0.2
+	textLbl.TextStrokeColor3 = Color3.fromRGB(10, 10, 14)
+	textLbl.Font = Enum.Font.GothamBold
+	textLbl.TextSize = 13
+	textLbl.ZIndex = 5
+	textLbl.Text = formatESPText(targetPlr, char, nil)
+	textLbl.Parent = billboard
+
+	local boxFrame = Instance.new("Frame")
+	boxFrame.Name = "MiniHubBox"
+	boxFrame.BackgroundTransparency = 1
+	boxFrame.BorderSizePixel = 0
+	boxFrame.ZIndex = 2
+	boxFrame.Visible = false
+	boxFrame.Parent = overlayGui
+
+	local boxStroke = Instance.new("UIStroke")
+	boxStroke.Thickness = 1.6
+	boxStroke.Color = themeColor
+	boxStroke.Transparency = 0.1
+	boxStroke.Parent = boxFrame
+
+	local tracerLine = Instance.new("Frame")
+	tracerLine.Name = "MiniHubTracer"
+	tracerLine.AnchorPoint = Vector2.new(0.5, 0.5)
+	tracerLine.BackgroundColor3 = themeColor
+	tracerLine.BackgroundTransparency = 0.25
+	tracerLine.BorderSizePixel = 0
+	tracerLine.ZIndex = 1
+	tracerLine.Visible = false
+	tracerLine.Parent = overlayGui
+
+	espObjects[targetPlr] = {
+		highlight = hl,
+		tag = billboard,
+		label = textLbl,
+		box = boxFrame,
+		boxStroke = boxStroke,
+		tracer = tracerLine
+	}
+
+	local myChar = player.Character
+	local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
+	refreshSinglePlayerESP(targetPlr, myHrp)
+end
+
+local function hookPlayerESP(targetPlr)
+	if targetPlr == player then return end
+	if espCharConns[targetPlr] then
+		espCharConns[targetPlr]:Disconnect()
+	end
+
+	espCharConns[targetPlr] = targetPlr.CharacterAdded:Connect(function(char)
+		if state.ESP then
+			task.wait(0.15)
+			createESPForCharacter(targetPlr, char)
+		end
+	end)
+
+	if state.ESP and targetPlr.Character then
+		createESPForCharacter(targetPlr, targetPlr.Character)
+	end
+end
+
+local function setESP(enabled, skipSave)
+	state.ESP = enabled
+	if toggleUpdaters["ESP"] then
+		toggleUpdaters["ESP"](enabled)
+	end
+
+	if enabled then
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= player then
+				hookPlayerESP(plr)
+			end
+		end
+
+		if not espCharConns["_PlayerAdded"] then
+			espCharConns["_PlayerAdded"] = Players.PlayerAdded:Connect(function(plr)
+				if plr ~= player then
+					hookPlayerESP(plr)
+				end
+			end)
+		end
+
+		if not espCharConns["_PlayerRemoving"] then
+			espCharConns["_PlayerRemoving"] = Players.PlayerRemoving:Connect(function(plr)
+				clearESPForPlayer(plr)
+				if espCharConns[plr] then
+					espCharConns[plr]:Disconnect()
+					espCharConns[plr] = nil
+				end
+			end)
+		end
+
+		if not espLoopConn then
+			local lastMetaUpdate = 0
+			espLoopConn = RunService.RenderStepped:Connect(function()
+				local now = os.clock()
+				local updateMeta = (now - lastMetaUpdate >= 0.12)
+				if updateMeta then
+					lastMetaUpdate = now
+				end
+
+				local myChar = player.Character
+				local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
+
+				for targetPlr, data in pairs(espObjects) do
+					if targetPlr == player then
+						clearESPForPlayer(targetPlr)
+					elseif updateMeta then
+						refreshSinglePlayerESP(targetPlr, myHrp)
+					else
+						local tChar = targetPlr.Character
+						local tHrp = tChar and tChar:FindFirstChild("HumanoidRootPart")
+						local themeColor = getESPTheme(targetPlr, tChar)
+						local sizeOk = isCharSizeEnabled(tChar)
+						local inRange = true
+						if myHrp and tHrp then
+							local distMeters = math.floor((tHrp.Position - myHrp.Position).Magnitude + 0.5)
+							inRange = (distMeters <= CONFIG.ESP_MaxDist)
+						end
+						updateBoxAndTracer(targetPlr, data, tChar, tHrp, themeColor, state.ESP and sizeOk and inRange)
+					end
+				end
+			end)
+		end
+	else
+		if espLoopConn then
+			espLoopConn:Disconnect()
+			espLoopConn = nil
+		end
+		for targetPlr, _ in pairs(espObjects) do
+			clearESPForPlayer(targetPlr)
+		end
+		for key, conn in pairs(espCharConns) do
+			if key ~= "_PlayerAdded" and key ~= "_PlayerRemoving" and conn then
+				conn:Disconnect()
+				espCharConns[key] = nil
+			end
+		end
+	end
+
+	if not skipSave then
+		saveAllData()
+	end
+end
+
+-- =========================
+-- 5. GIAO DIỆN ĐA TAB + TỰ LƯU VỊ TRÍ & SETTINGS
+-- =========================
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "MiniHubUI"
+screenGui.ResetOnSpawn = false
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+screenGui.Parent = playerGui
+
+local iconBtn = Instance.new("TextButton")
+iconBtn.Name = "HubIcon"
+iconBtn.Size = UDim2.new(0, 48, 0, 48)
+iconBtn.Position = UDim2.new(0.12, 0, 0.35, 0)
+iconBtn.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
+iconBtn.Text = "HUB"
+iconBtn.TextColor3 = Color3.fromRGB(120, 200, 255)
+iconBtn.Font = Enum.Font.GothamBlack
+iconBtn.TextSize = 13
+iconBtn.Active = true
+iconBtn.Draggable = true
+iconBtn.Parent = screenGui
+
+Instance.new("UICorner", iconBtn).CornerRadius = UDim.new(0, 10)
+local iconStroke = Instance.new("UIStroke", iconBtn)
+iconStroke.Thickness = 1.5
+iconStroke.Color = Color3.fromRGB(70, 130, 180)
+
+local mainFrame = Instance.new("Frame")
+mainFrame.Name = "MainMenu"
+mainFrame.Size = UDim2.new(0, 256, 0, 356)
+mainFrame.Position = UDim2.new(0.22, 0, 0.16, 0)
+mainFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 24)
+mainFrame.BorderSizePixel = 0
+mainFrame.Visible = false
+mainFrame.Active = true
+mainFrame.Draggable = true
+mainFrame.Parent = screenGui
+
+Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 10)
+local mainStroke = Instance.new("UIStroke", mainFrame)
+mainStroke.Thickness = 1.5
+mainStroke.Color = Color3.fromRGB(50, 50, 60)
+
+task.defer(function()
+	local vp = Camera.ViewportSize
+	if uiPos.IconX and uiPos.IconY then
+		local iw = iconBtn.AbsoluteSize.X > 0 and iconBtn.AbsoluteSize.X or 48
+		local ih = iconBtn.AbsoluteSize.Y > 0 and iconBtn.AbsoluteSize.Y or 48
+		local ix = math.clamp(uiPos.IconX, 0, math.max(0, vp.X - iw))
+		local iy = math.clamp(uiPos.IconY, 0, math.max(0, vp.Y - ih))
+		iconBtn.Position = UDim2.fromOffset(ix, iy)
+	end
+	if uiPos.MenuX and uiPos.MenuY then
+		local mw = mainFrame.AbsoluteSize.X > 0 and mainFrame.AbsoluteSize.X or 256
+		local mh = mainFrame.AbsoluteSize.Y > 0 and mainFrame.AbsoluteSize.Y or 356
+		local mx = math.clamp(uiPos.MenuX, 0, math.max(0, vp.X - mw))
+		local my = math.clamp(uiPos.MenuY, 0, math.max(0, vp.Y - mh))
+		mainFrame.Position = UDim2.fromOffset(mx, my)
+	end
+end)
+
+local posSaveTimer = nil
+local function scheduleSavePositions()
+	if iconBtn.AbsoluteSize.X > 0 then
+		uiPos.IconX = math.floor(iconBtn.AbsolutePosition.X + 0.5)
+		uiPos.IconY = math.floor(iconBtn.AbsolutePosition.Y + 0.5)
+	end
+	if mainFrame.AbsoluteSize.X > 0 then
+		uiPos.MenuX = math.floor(mainFrame.AbsolutePosition.X + 0.5)
+		uiPos.MenuY = math.floor(mainFrame.AbsolutePosition.Y + 0.5)
+	end
+
+	if posSaveTimer then
+		task.cancel(posSaveTimer)
+	end
+	posSaveTimer = task.delay(0.15, function()
+		posSaveTimer = nil
+		saveAllData()
+	end)
+end
+
+iconBtn:GetPropertyChangedSignal("AbsolutePosition"):Connect(scheduleSavePositions)
+mainFrame:GetPropertyChangedSignal("AbsolutePosition"):Connect(scheduleSavePositions)
+
+local topBar = Instance.new("Frame")
+topBar.Size = UDim2.new(1, 0, 0, 32)
+topBar.BackgroundColor3 = Color3.fromRGB(28, 28, 34)
+topBar.BorderSizePixel = 0
+topBar.Parent = mainFrame
+Instance.new("UICorner", topBar).CornerRadius = UDim.new(0, 10)
+
+local titleLabel = Instance.new("TextLabel")
+titleLabel.Size = UDim2.new(1, -40, 1, 0)
+titleLabel.Position = UDim2.new(0, 12, 0, 0)
+titleLabel.BackgroundTransparency = 1
+titleLabel.Text = "MINI HUB // v1.2"
+titleLabel.TextColor3 = Color3.fromRGB(235, 235, 245)
+titleLabel.Font = Enum.Font.GothamBold
+titleLabel.TextSize = 13
+titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+titleLabel.Parent = topBar
+
+local closeBtn = Instance.new("TextButton")
+closeBtn.Size = UDim2.new(0, 24, 0, 24)
+closeBtn.Position = UDim2.new(1, -28, 0.5, -12)
+closeBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
+closeBtn.Text = "-"
+closeBtn.TextColor3 = Color3.fromRGB(220, 220, 230)
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 16
+closeBtn.Parent = topBar
+Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 6)
+
+local tabBar = Instance.new("Frame")
+tabBar.Size = UDim2.new(1, -16, 0, 26)
+tabBar.Position = UDim2.new(0, 8, 0, 36)
+tabBar.BackgroundColor3 = Color3.fromRGB(26, 26, 32)
+tabBar.BorderSizePixel = 0
+tabBar.Parent = mainFrame
+Instance.new("UICorner", tabBar).CornerRadius = UDim.new(0, 7)
+
+local tabLayout = Instance.new("UIListLayout")
+tabLayout.FillDirection = Enum.FillDirection.Horizontal
+tabLayout.Padding = UDim.new(0, 4)
+tabLayout.SortOrder = Enum.SortOrder.LayoutOrder
+tabLayout.Parent = tabBar
+
+local tabPages = {}
+local tabButtons = {}
+
+local function createTabPage(tabName, order)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(0.333, -3, 1, -4)
+	btn.Position = UDim2.new(0, 0, 0, 2)
+	btn.BackgroundColor3 = Color3.fromRGB(34, 34, 42)
+	btn.Text = tabName
+	btn.TextColor3 = Color3.fromRGB(185, 190, 205)
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 11
+	btn.LayoutOrder = order
+	btn.Parent = tabBar
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+
+	local page = Instance.new("ScrollingFrame")
+	page.Name = "Tab_" .. tabName
+	page.Size = UDim2.new(1, -16, 1, -70)
+	page.Position = UDim2.new(0, 8, 0, 66)
+	page.BackgroundTransparency = 1
+	page.ScrollBarThickness = 3
+	page.CanvasSize = UDim2.new(0, 0, 0, 0)
+	page.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	page.Visible = false
+	page.Parent = mainFrame
+
+	local layout = Instance.new("UIListLayout")
+	layout.Padding = UDim.new(0, 6)
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Parent = page
+
+	tabPages[tabName] = page
+	tabButtons[tabName] = btn
+
+	btn.MouseButton1Click:Connect(function()
+		for name, p in pairs(tabPages) do
+			local active = (name == tabName)
+			p.Visible = active
+			tabButtons[name].BackgroundColor3 = active and Color3.fromRGB(48, 72, 104) or Color3.fromRGB(34, 34, 42)
+			tabButtons[name].TextColor3 = active and Color3.fromRGB(245, 250, 255) or Color3.fromRGB(185, 190, 205)
+		end
+	end)
+
+	return page
+end
+
+local espTab = createTabPage("ESP", 1)
+local colorTab = createTabPage("Màu & Size", 2)
+local miscTab = createTabPage("Khác", 3)
+
+espTab.Visible = true
+tabButtons["ESP"].BackgroundColor3 = Color3.fromRGB(48, 72, 104)
+tabButtons["ESP"].TextColor3 = Color3.fromRGB(245, 250, 255)
+
+local function createToggleRow(parentTab, labelText, syncKey, order, initialVal, onToggle)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -4, 0, 35)
+	row.BackgroundColor3 = Color3.fromRGB(30, 30, 36)
+	row.BorderSizePixel = 0
+	row.LayoutOrder = order
+	row.Parent = parentTab
+	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
+
+	local nameLbl = Instance.new("TextLabel")
+	nameLbl.Size = UDim2.new(1, -74, 1, 0)
+	nameLbl.Position = UDim2.new(0, 10, 0, 0)
+	nameLbl.BackgroundTransparency = 1
+	nameLbl.Text = labelText
+	nameLbl.TextColor3 = Color3.fromRGB(230, 230, 240)
+	nameLbl.Font = Enum.Font.GothamSemibold
+	nameLbl.TextSize = 12
+	nameLbl.TextXAlignment = Enum.TextXAlignment.Left
+	nameLbl.Parent = row
+
+	local stateBtn = Instance.new("TextButton")
+	stateBtn.Size = UDim2.new(0, 56, 0, 23)
+	stateBtn.Position = UDim2.new(1, -64, 0.5, -11.5)
+	stateBtn.Font = Enum.Font.GothamBold
+	stateBtn.TextSize = 11
+	stateBtn.Parent = row
+	Instance.new("UICorner", stateBtn).CornerRadius = UDim.new(0, 6)
+
+	local active = initialVal or false
+	local function paint()
+		if active then
+			stateBtn.Text = "ON"
+			stateBtn.BackgroundColor3 = Color3.fromRGB(24, 62, 40)
+			stateBtn.TextColor3 = Color3.fromRGB(90, 255, 140)
+		else
+			stateBtn.Text = "OFF"
+			stateBtn.BackgroundColor3 = Color3.fromRGB(60, 28, 32)
+			stateBtn.TextColor3 = Color3.fromRGB(255, 100, 100)
+		end
+	end
+	paint()
+
+	if syncKey then
+		toggleUpdaters[syncKey] = function(newVal)
+			active = newVal
+			paint()
+		end
+	end
+
+	stateBtn.MouseButton1Click:Connect(function()
+		active = not active
+		paint()
+		onToggle(active)
+	end)
+end
+
+local function createColorPickerRow(parentTab, labelText, order, getIdx, setIdx)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -4, 0, 35)
+	row.BackgroundColor3 = Color3.fromRGB(30, 30, 36)
+	row.BorderSizePixel = 0
+	row.LayoutOrder = order
+	row.Parent = parentTab
+	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
+
+	local nameLbl = Instance.new("TextLabel")
+	nameLbl.Size = UDim2.new(1, -92, 1, 0)
+	nameLbl.Position = UDim2.new(0, 10, 0, 0)
+	nameLbl.BackgroundTransparency = 1
+	nameLbl.Text = labelText
+	nameLbl.TextColor3 = Color3.fromRGB(230, 230, 240)
+	nameLbl.Font = Enum.Font.GothamSemibold
+	nameLbl.TextSize = 12
+	nameLbl.TextXAlignment = Enum.TextXAlignment.Left
+	nameLbl.Parent = row
+
+	local swatch = Instance.new("Frame")
+	swatch.Size = UDim2.fromOffset(18, 18)
+	swatch.Position = UDim2.new(1, -84, 0.5, -9)
+	swatch.BorderSizePixel = 0
+	swatch.Parent = row
+	Instance.new("UICorner", swatch).CornerRadius = UDim.new(0, 5)
+
+	local pickBtn = Instance.new("TextButton")
+	pickBtn.Size = UDim2.new(0, 54, 0, 23)
+	pickBtn.Position = UDim2.new(1, -62, 0.5, -11.5)
+	pickBtn.BackgroundColor3 = Color3.fromRGB(42, 46, 58)
+	pickBtn.Text = "Đổi màu"
+	pickBtn.TextColor3 = Color3.fromRGB(225, 235, 250)
+	pickBtn.Font = Enum.Font.GothamBold
+	pickBtn.TextSize = 11
+	pickBtn.Parent = row
+	Instance.new("UICorner", pickBtn).CornerRadius = UDim.new(0, 6)
+
+	local function syncSwatch()
+		swatch.BackgroundColor3 = PALETTE[getIdx()] or PALETTE[1]
+	end
+	syncSwatch()
+
+	pickBtn.MouseButton1Click:Connect(function()
+		local nextIdx = (getIdx() % #PALETTE) + 1
+		setIdx(nextIdx)
+		syncSwatch()
+		refreshAllESPVisuals()
+		saveAllData()
+	end)
+end
+
+local function createNumberInputRow(parentTab, labelText, order, minVal, maxVal, allowDecimal, initialVal, onChanged)
+	local isEditing = false
+	local currentVal = math.clamp(initialVal, minVal, maxVal)
+
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -4, 0, 35)
+	row.BackgroundColor3 = Color3.fromRGB(30, 30, 36)
+	row.BorderSizePixel = 0
+	row.LayoutOrder = order
+	row.Parent = parentTab
+	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(0.58, -6, 1, 0)
+	lbl.Position = UDim2.new(0, 10, 0, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = labelText
+	lbl.TextColor3 = Color3.fromRGB(230, 230, 240)
+	lbl.Font = Enum.Font.GothamSemibold
+	lbl.TextSize = 12
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.Parent = row
+
+	local box = Instance.new("TextBox")
+	box.Size = UDim2.new(0, 74, 0, 23)
+	box.Position = UDim2.new(1, -82, 0.5, -11.5)
+	box.BackgroundColor3 = Color3.fromRGB(18, 22, 30)
+	box.Text = tostring(currentVal)
+	box.TextColor3 = Color3.fromRGB(130, 220, 255)
+	box.Font = Enum.Font.GothamBold
+	box.TextSize = 11
+	box.ClearTextOnFocus = true
+	box.Parent = row
+	Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
+	local s = Instance.new("UIStroke", box)
+	s.Thickness = 1
+	s.Color = Color3.fromRGB(60, 95, 130)
+
+	local function applyNum(rawNum, forceText)
+		local n = math.clamp(rawNum, minVal, maxVal)
+		if not allowDecimal then
+			n = math.floor(n + 0.5)
+		else
+			n = math.floor(n * 10 + 0.5) / 10
+		end
+		currentVal = n
+		if forceText and not isEditing then
+			box.Text = tostring(n)
+		end
+		onChanged(n)
+		saveAllData()
+	end
+
+	box.Focused:Connect(function()
+		isEditing = true
+	end)
+
+	box:GetPropertyChangedSignal("Text"):Connect(function()
+		if not isEditing then return end
+		local cleaned = allowDecimal and box.Text:gsub("[^%d%.]", "") or box.Text:gsub("%D", "")
+		if cleaned ~= box.Text then
+			box.Text = cleaned
+			return
+		end
+		local num = tonumber(cleaned)
+		if num and num >= minVal then
+			applyNum(num, false)
+		end
+	end)
+
+	box.FocusLost:Connect(function()
+		isEditing = false
+		local num = tonumber(box.Text)
+		if not num then
+			box.Text = tostring(currentVal)
+		else
+			applyNum(num, true)
+		end
+	end)
+end
+
+local function createAxisSliderRow(parentTab, axisName, order, initialVal, onChanged)
+	local minVal, maxVal = -100, 100
+	local isEditingBox = false
+
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -4, 0, 44)
+	row.BackgroundColor3 = Color3.fromRGB(30, 30, 36)
+	row.BorderSizePixel = 0
+	row.LayoutOrder = order
+	row.Parent = parentTab
+	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
+
+	local nameLbl = Instance.new("TextLabel")
+	nameLbl.Size = UDim2.new(1, -76, 0, 18)
+	nameLbl.Position = UDim2.new(0, 10, 0, 3)
+	nameLbl.BackgroundTransparency = 1
+	nameLbl.Text = axisName
+	nameLbl.TextColor3 = Color3.fromRGB(230, 230, 240)
+	nameLbl.Font = Enum.Font.GothamSemibold
+	nameLbl.TextSize = 11
+	nameLbl.TextXAlignment = Enum.TextXAlignment.Left
+	nameLbl.Parent = row
+
+	local numBox = Instance.new("TextBox")
+	numBox.Size = UDim2.new(0, 56, 0, 18)
+	numBox.Position = UDim2.new(1, -66, 0, 3)
+	numBox.BackgroundColor3 = Color3.fromRGB(18, 22, 30)
+	numBox.TextColor3 = Color3.fromRGB(130, 220, 255)
+	numBox.Font = Enum.Font.GothamBold
+	numBox.TextSize = 11
+	numBox.ClearTextOnFocus = true
+	numBox.Parent = row
+	Instance.new("UICorner", numBox).CornerRadius = UDim.new(0, 5)
+	local numStroke = Instance.new("UIStroke", numBox)
+	numStroke.Thickness = 1
+	numStroke.Color = Color3.fromRGB(60, 95, 130)
+
+	local track = Instance.new("Frame")
+	track.Size = UDim2.new(1, -20, 0, 8)
+	track.Position = UDim2.new(0, 10, 0, 27)
+	track.BackgroundColor3 = Color3.fromRGB(16, 20, 28)
+	track.BorderSizePixel = 0
+	track.Active = true
+	track.Parent = row
+	Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
+
+	local fill = Instance.new("Frame")
+	fill.BackgroundColor3 = Color3.fromRGB(95, 195, 255)
+	fill.BorderSizePixel = 0
+	fill.Parent = track
+	Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
+
+	local knob = Instance.new("Frame")
+	knob.Size = UDim2.fromOffset(14, 14)
+	knob.AnchorPoint = Vector2.new(0.5, 0.5)
+	knob.BackgroundColor3 = Color3.fromRGB(245, 250, 255)
+	knob.BorderSizePixel = 0
+	knob.Parent = track
+	Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+
+	local currentVal = math.clamp(math.floor(initialVal + 0.5), minVal, maxVal)
+
+	local function syncVisuals(val, updateBoxText)
+		local alpha = (val - minVal) / (maxVal - minVal)
+		fill.Size = UDim2.new(alpha, 0, 1, 0)
+		knob.Position = UDim2.new(alpha, 0, 0.5, 0)
+		if updateBoxText and not isEditingBox then
+			numBox.Text = tostring(val)
+		end
+	end
+
+	local function setValue(newVal, updateBoxText, skipSave)
+		currentVal = math.clamp(math.floor(newVal + 0.5), minVal, maxVal)
+		syncVisuals(currentVal, updateBoxText)
+		onChanged(currentVal)
+		if not skipSave then
+			saveAllData()
+		end
+	end
+
+	setValue(currentVal, true, true)
+
+	numBox.Focused:Connect(function()
+		isEditingBox = true
+	end)
+
+	numBox:GetPropertyChangedSignal("Text"):Connect(function()
+		if not isEditingBox then return end
+		local txt = numBox.Text
+		if txt == "" or txt == "-" then return end
+
+		local sign = ""
+		local body = txt
+		if body:sub(1, 1) == "-" then
+			sign = "-"
+			body = body:sub(2)
+		end
+		body = body:gsub("%D", "")
+		local cleaned = sign .. body
+		if cleaned ~= txt then
+			numBox.Text = cleaned
+			return
+		end
+
+		local parsed = tonumber(cleaned)
+		if parsed then
+			currentVal = math.clamp(math.floor(parsed + 0.5), minVal, maxVal)
+			syncVisuals(currentVal, false)
+			onChanged(currentVal)
+			saveAllData()
+		end
+	end)
+
+	numBox.FocusLost:Connect(function()
+		isEditingBox = false
+		local parsed = tonumber(numBox.Text)
+		if parsed == nil then
+			setValue(currentVal, true, false)
+		else
+			setValue(parsed, true, false)
+		end
+	end)
+
+	local sliding = false
+	local function updateFromPosX(posX)
+		local absPos = track.AbsolutePosition.X
+		local absSize = track.AbsoluteSize.X
+		if absSize > 0 then
+			local alpha = math.clamp((posX - absPos) / absSize, 0, 1)
+			setValue(minVal + alpha * (maxVal - minVal), true, false)
+		end
+	end
+
+	track.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			sliding = true
+			updateFromPosX(input.Position.X)
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input)
+		if sliding and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			updateFromPosX(input.Position.X)
+		end
+	end)
+
+	UserInputService.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			sliding = false
+		end
+	end)
+end
+
+-- TAB 1: ESP
+createToggleRow(espTab, "ESP Tổng", "ESP", 1, state.ESP, function(val)
+	setESP(val, false)
+end)
+createToggleRow(espTab, "X-Ray", "XRay", 2, state.XRay, function(val)
+	setXRay(val, false)
+end)
+createToggleRow(espTab, "ESP Tên", nil, 3, state.ESP_Name, function(val)
+	state.ESP_Name = val
+	refreshAllESPVisuals()
+	saveAllData()
+end)
+createToggleRow(espTab, "ESP Mét", nil, 4, state.ESP_Distance, function(val)
+	state.ESP_Distance = val
+	refreshAllESPVisuals()
+	saveAllData()
+end)
+createToggleRow(espTab, "ESP Bao quanh", nil, 5, state.ESP_Highlight, function(val)
+	state.ESP_Highlight = val
+	refreshAllESPVisuals()
+	saveAllData()
+end)
+createToggleRow(espTab, "ESP Ô vuông", nil, 6, state.ESP_Box, function(val)
+	state.ESP_Box = val
+	refreshAllESPVisuals()
+	saveAllData()
+end)
+createToggleRow(espTab, "ESP Đường thẳng", nil, 7, state.ESP_Tracer, function(val)
+	state.ESP_Tracer = val
+	refreshAllESPVisuals()
+	saveAllData()
+end)
+createAxisSliderRow(espTab, "Trục X (-100 -> 100)", 8, CONFIG.Tracer_X, function(val)
+	CONFIG.Tracer_X = val
+	refreshAllESPVisuals()
+end)
+createAxisSliderRow(espTab, "Trục Y (-100 -> 100)", 9, CONFIG.Tracer_Y, function(val)
+	CONFIG.Tracer_Y = val
+	refreshAllESPVisuals()
+end)
+createNumberInputRow(espTab, "Xa ESP (m)", 10, CONFIG.ESP_MinDist, CONFIG.ESP_LimitDist, false, CONFIG.ESP_MaxDist, function(val)
+	CONFIG.ESP_MaxDist = val
+	refreshAllESPVisuals()
+end)
+
+-- TAB 2: MÀU & SIZE
+createToggleRow(colorTab, "ESP Địch / Ta", nil, 1, state.ESP_Team, function(val)
+	state.ESP_Team = val
+	refreshAllESPVisuals()
+	saveAllData()
+end)
+createColorPickerRow(colorTab, "Màu Địch", 2, function()
+	return CONFIG.ColorIndex_Enemy
+end, function(idx)
+	CONFIG.ColorIndex_Enemy = idx
+end)
+createColorPickerRow(colorTab, "Màu Ta", 3, function()
+	return CONFIG.ColorIndex_Ally
+end, function(idx)
+	CONFIG.ColorIndex_Ally = idx
+end)
+createColorPickerRow(colorTab, "Màu NV To / Boss", 4, function()
+	return CONFIG.ColorIndex_Boss
+end, function(idx)
+	CONFIG.ColorIndex_Boss = idx
+end)
+createToggleRow(colorTab, "Hiện NV Nhỏ", nil, 5, state.ESP_SmallChar, function(val)
+	state.ESP_SmallChar = val
+	refreshAllESPVisuals()
+	saveAllData()
+end)
+createToggleRow(colorTab, "Hiện NV To / Boss", nil, 6, state.ESP_BigChar, function(val)
+	state.ESP_BigChar = val
+	refreshAllESPVisuals()
+	saveAllData()
+end)
+createNumberInputRow(colorTab, "Ngưỡng Boss (studs)", 7, 3, 80, true, CONFIG.Boss_Size_Threshold, function(val)
+	CONFIG.Boss_Size_Threshold = val
+	refreshAllESPVisuals()
+end)
+
+-- TAB 3: KHÁC
+createToggleRow(miscTab, "Noclip", "Noclip", 1, state.Noclip, function(val)
+	setNoclip(val, false)
+end)
+
+local noclipModeRow = Instance.new("Frame")
+noclipModeRow.Size = UDim2.new(1, -4, 0, 35)
+noclipModeRow.BackgroundColor3 = Color3.fromRGB(30, 30, 36)
+noclipModeRow.BorderSizePixel = 0
+noclipModeRow.LayoutOrder = 2
+noclipModeRow.Parent = miscTab
+Instance.new("UICorner", noclipModeRow).CornerRadius = UDim.new(0, 8)
+
+local noclipModeLbl = Instance.new("TextLabel")
+noclipModeLbl.Size = UDim2.new(0.46, -6, 1, 0)
+noclipModeLbl.Position = UDim2.new(0, 10, 0, 0)
+noclipModeLbl.BackgroundTransparency = 1
+noclipModeLbl.Text = "Kiểu Noclip"
+noclipModeLbl.TextColor3 = Color3.fromRGB(230, 230, 240)
+noclipModeLbl.Font = Enum.Font.GothamSemibold
+noclipModeLbl.TextSize = 12
+noclipModeLbl.TextXAlignment = Enum.TextXAlignment.Left
+noclipModeLbl.Parent = noclipModeRow
+
+local noclipModeBtn = Instance.new("TextButton")
+noclipModeBtn.Size = UDim2.new(0, 104, 0, 23)
+noclipModeBtn.Position = UDim2.new(1, -112, 0.5, -11.5)
+noclipModeBtn.BackgroundColor3 = Color3.fromRGB(38, 52, 74)
+noclipModeBtn.TextColor3 = Color3.fromRGB(145, 220, 255)
+noclipModeBtn.Font = Enum.Font.GothamBold
+noclipModeBtn.TextSize = 11
+noclipModeBtn.Parent = noclipModeRow
+Instance.new("UICorner", noclipModeBtn).CornerRadius = UDim.new(0, 6)
+
+local function paintNoclipMode()
+	noclipModeBtn.Text = NOCLIP_LABELS[state.Noclip_Mode] or "Nhẹ (Thân)"
+end
+paintNoclipMode()
+
+noclipModeBtn.MouseButton1Click:Connect(function()
+	local idx = 1
+	for i, m in ipairs(NOCLIP_MODES) do
+		if m == state.Noclip_Mode then
+			idx = i
+			break
+		end
+	end
+	idx = (idx % #NOCLIP_MODES) + 1
+	state.Noclip_Mode = NOCLIP_MODES[idx]
+	paintNoclipMode()
+	saveAllData()
+end)
+
+if state.Noclip then
+	setNoclip(true, true)
+end
+if state.XRay then
+	setXRay(true, true)
+end
+if state.ESP then
+	setESP(true, true)
+end
+
+iconBtn.MouseButton1Click:Connect(function()
+	mainFrame.Visible = not mainFrame.Visible
+end)
+
+closeBtn.MouseButton1Click:Connect(function()
+	mainFrame.Visible = false
+end)
