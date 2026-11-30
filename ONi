@@ -192,9 +192,6 @@ overlayGui.IgnoreGuiInset = true
 overlayGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 overlayGui.Parent = playerGui
 
--- =========================
--- 1. PHÂN LOẠI ĐỊCH / TA / NV TO (BOSS) & MÀU SẮC
--- =========================
 local function isTeammate(targetPlr)
 	if targetPlr == player then return true end
 	if player.Team ~= nil and targetPlr.Team ~= nil then
@@ -244,30 +241,46 @@ local function isCharSizeEnabled(char)
 	end
 end
 
-local function getESPTheme(targetPlr, char)
-	if isBigCharacter(char) then
-		return PALETTE[CONFIG.ColorIndex_Boss] or PALETTE[3], "[BOSS] "
-	end
+local function getRoleTag(targetPlr)
 	if not state.ESP_Team then
-		return PALETTE[4], ""
+		return nil
 	end
 	if isTeammate(targetPlr) then
-		return PALETTE[CONFIG.ColorIndex_Ally] or PALETTE[2], "[TA] "
+		return "[TA]"
+	end
+	return "[ĐỊCH]"
+end
+
+local function getESPTheme(targetPlr, char)
+	if isBigCharacter(char) then
+		return PALETTE[CONFIG.ColorIndex_Boss] or PALETTE[3]
+	end
+	if not state.ESP_Team then
+		return PALETTE[4]
+	end
+	if isTeammate(targetPlr) then
+		return PALETTE[CONFIG.ColorIndex_Ally] or PALETTE[2]
 	else
-		return PALETTE[CONFIG.ColorIndex_Enemy] or PALETTE[1], "[ĐỊCH] "
+		return PALETTE[CONFIG.ColorIndex_Enemy] or PALETTE[1]
 	end
 end
 
 local function formatESPText(targetPlr, char, distMeters)
-	local _, prefix = getESPTheme(targetPlr, char)
 	local parts = {}
 
-	if prefix ~= "" then
-		table.insert(parts, prefix:sub(1, -2))
-	end
 	if state.ESP_Name then
 		table.insert(parts, targetPlr.DisplayName)
 	end
+
+	local roleTag = getRoleTag(targetPlr)
+	if roleTag then
+		table.insert(parts, roleTag)
+	end
+
+	if isBigCharacter(char) then
+		table.insert(parts, "[BOSS]")
+	end
+
 	if state.ESP_Distance and distMeters ~= nil then
 		table.insert(parts, string.format("[%dm]", distMeters))
 	end
@@ -275,9 +288,6 @@ local function formatESPText(targetPlr, char, distMeters)
 	return table.concat(parts, " ")
 end
 
--- =========================
--- 2. LOGIC X-RAY
--- =========================
 local function isInsideAnyCharacter(inst)
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if plr.Character and inst:IsDescendantOf(plr.Character) then
@@ -344,9 +354,6 @@ local function setXRay(enabled, skipSave)
 	end
 end
 
--- =========================
--- 3. LOGIC NOCLIP
--- =========================
 local function restoreCharacterCollision(char)
 	if not char then return end
 	for _, part in ipairs(char:GetDescendants()) do
@@ -419,9 +426,6 @@ local function setNoclip(enabled, skipSave)
 	end
 end
 
--- =========================
--- 4. LOGIC ESP
--- =========================
 local function clearESPForPlayer(targetPlr)
 	local data = espObjects[targetPlr]
 	if data then
@@ -728,9 +732,6 @@ local function setESP(enabled, skipSave)
 	end
 end
 
--- =========================
--- 5. GIAO DIỆN ĐA TAB + TỰ LƯU VỊ TRÍ & SETTINGS
--- =========================
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "MiniHubUI"
 screenGui.ResetOnSpawn = false
@@ -1252,7 +1253,6 @@ local function createAxisSliderRow(parentTab, axisName, order, initialVal, onCha
 	end)
 end
 
--- TAB 1: ESP
 createToggleRow(espTab, "ESP Tổng", "ESP", 1, state.ESP, function(val)
 	setESP(val, false)
 end)
@@ -1264,76 +1264,74 @@ createToggleRow(espTab, "ESP Tên", nil, 3, state.ESP_Name, function(val)
 	refreshAllESPVisuals()
 	saveAllData()
 end)
-createToggleRow(espTab, "ESP Mét", nil, 4, state.ESP_Distance, function(val)
-	state.ESP_Distance = val
-	refreshAllESPVisuals()
-	saveAllData()
-end)
-createToggleRow(espTab, "ESP Bao quanh", nil, 5, state.ESP_Highlight, function(val)
-	state.ESP_Highlight = val
-	refreshAllESPVisuals()
-	saveAllData()
-end)
-createToggleRow(espTab, "ESP Ô vuông", nil, 6, state.ESP_Box, function(val)
-	state.ESP_Box = val
-	refreshAllESPVisuals()
-	saveAllData()
-end)
-createToggleRow(espTab, "ESP Đường thẳng", nil, 7, state.ESP_Tracer, function(val)
-	state.ESP_Tracer = val
-	refreshAllESPVisuals()
-	saveAllData()
-end)
-createAxisSliderRow(espTab, "Trục X (-100 -> 100)", 8, CONFIG.Tracer_X, function(val)
-	CONFIG.Tracer_X = val
-	refreshAllESPVisuals()
-end)
-createAxisSliderRow(espTab, "Trục Y (-100 -> 100)", 9, CONFIG.Tracer_Y, function(val)
-	CONFIG.Tracer_Y = val
-	refreshAllESPVisuals()
-end)
-createNumberInputRow(espTab, "Xa ESP (m)", 10, CONFIG.ESP_MinDist, CONFIG.ESP_LimitDist, false, CONFIG.ESP_MaxDist, function(val)
-	CONFIG.ESP_MaxDist = val
-	refreshAllESPVisuals()
-end)
-
--- TAB 2: MÀU & SIZE
-createToggleRow(colorTab, "ESP Địch / Ta", nil, 1, state.ESP_Team, function(val)
+createToggleRow(espTab, "ESP [ĐỊCH / TA]", nil, 4, state.ESP_Team, function(val)
 	state.ESP_Team = val
 	refreshAllESPVisuals()
 	saveAllData()
 end)
-createColorPickerRow(colorTab, "Màu Địch", 2, function()
+createToggleRow(espTab, "ESP Mét", nil, 5, state.ESP_Distance, function(val)
+	state.ESP_Distance = val
+	refreshAllESPVisuals()
+	saveAllData()
+end)
+createToggleRow(espTab, "ESP Bao quanh", nil, 6, state.ESP_Highlight, function(val)
+	state.ESP_Highlight = val
+	refreshAllESPVisuals()
+	saveAllData()
+end)
+createToggleRow(espTab, "ESP Ô vuông", nil, 7, state.ESP_Box, function(val)
+	state.ESP_Box = val
+	refreshAllESPVisuals()
+	saveAllData()
+end)
+createToggleRow(espTab, "ESP Đường thẳng", nil, 8, state.ESP_Tracer, function(val)
+	state.ESP_Tracer = val
+	refreshAllESPVisuals()
+	saveAllData()
+end)
+createAxisSliderRow(espTab, "Trục X (-100 -> 100)", 9, CONFIG.Tracer_X, function(val)
+	CONFIG.Tracer_X = val
+	refreshAllESPVisuals()
+end)
+createAxisSliderRow(espTab, "Trục Y (-100 -> 100)", 10, CONFIG.Tracer_Y, function(val)
+	CONFIG.Tracer_Y = val
+	refreshAllESPVisuals()
+end)
+createNumberInputRow(espTab, "Xa ESP (m)", 11, CONFIG.ESP_MinDist, CONFIG.ESP_LimitDist, false, CONFIG.ESP_MaxDist, function(val)
+	CONFIG.ESP_MaxDist = val
+	refreshAllESPVisuals()
+end)
+
+createColorPickerRow(colorTab, "Màu Địch", 1, function()
 	return CONFIG.ColorIndex_Enemy
 end, function(idx)
 	CONFIG.ColorIndex_Enemy = idx
 end)
-createColorPickerRow(colorTab, "Màu Ta", 3, function()
+createColorPickerRow(colorTab, "Màu Ta", 2, function()
 	return CONFIG.ColorIndex_Ally
 end, function(idx)
 	CONFIG.ColorIndex_Ally = idx
 end)
-createColorPickerRow(colorTab, "Màu NV To / Boss", 4, function()
+createColorPickerRow(colorTab, "Màu NV To / Boss", 3, function()
 	return CONFIG.ColorIndex_Boss
 end, function(idx)
 	CONFIG.ColorIndex_Boss = idx
 end)
-createToggleRow(colorTab, "Hiện NV Nhỏ", nil, 5, state.ESP_SmallChar, function(val)
+createToggleRow(colorTab, "Hiện NV Nhỏ", nil, 4, state.ESP_SmallChar, function(val)
 	state.ESP_SmallChar = val
 	refreshAllESPVisuals()
 	saveAllData()
 end)
-createToggleRow(colorTab, "Hiện NV To / Boss", nil, 6, state.ESP_BigChar, function(val)
+createToggleRow(colorTab, "Hiện NV To / Boss", nil, 5, state.ESP_BigChar, function(val)
 	state.ESP_BigChar = val
 	refreshAllESPVisuals()
 	saveAllData()
 end)
-createNumberInputRow(colorTab, "Ngưỡng Boss (studs)", 7, 3, 80, true, CONFIG.Boss_Size_Threshold, function(val)
+createNumberInputRow(colorTab, "Ngưỡng Boss (studs)", 6, 3, 80, true, CONFIG.Boss_Size_Threshold, function(val)
 	CONFIG.Boss_Size_Threshold = val
 	refreshAllESPVisuals()
 end)
 
--- TAB 3: KHÁC
 createToggleRow(miscTab, "Noclip", "Noclip", 1, state.Noclip, function(val)
 	setNoclip(val, false)
 end)
