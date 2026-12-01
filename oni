@@ -1,3 +1,252 @@
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local Debris = game:GetService("Debris")
+local Camera = workspace.CurrentCamera
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+if playerGui:FindFirstChild("MagicTPTestUI") then
+	playerGui.MagicTPTestUI:Destroy()
+end
+
+local AIR_MODES = { "LIMIT", "NEAREST", "EDGE" }
+local AIR_LABELS = {
+	LIMIT = "Giới hạn khoảng cách",
+	NEAREST = "Gần nhất dọc đường",
+	EDGE = "Tới rìa map/đảo"
+}
+
+local EFFECT_STYLES = { "PORTAL", "WARP" }
+local EFFECT_LABELS = {
+	PORTAL = "Cổng A - B",
+	WARP = "Cầu ép & Sét"
+}
+
+local COMPLEXITY_MODES = { "MINIMAL", "STANDARD", "ELABORATE" }
+local COMPLEXITY_LABELS = {
+	MINIMAL = "Tối giản",
+	STANDARD = "Tiêu chuẩn",
+	ELABORATE = "Cầu kỳ"
+}
+
+local SOUND_MODES = { "SWIFT", "THUNDER", "GATE" }
+local SOUND_LABELS = {
+	SWIFT = "Vút nhanh",
+	THUNDER = "Sét giật",
+	GATE = "Cổng mở"
+}
+
+local SOUND_IDS = {
+	SWIFT = "rbxassetid://9118823105",
+	THUNDER = "rbxassetid://9114221580",
+	GATE = "rbxassetid://9118828562"
+}
+
+local CONFIG = {
+	Max_TP_Range = 250,
+	Safe_Height_Offset = 3.2,
+	Max_Map_Radius = 1500,
+	Pre_TP_Delay = 1.5,
+	TP_Cooldown = 0.35,
+	Expand_Radius = 18,
+	Portal_Size = 6.5,
+	Portal_Duration = 3.5,
+	Sphere_Size = 9.0,
+	Effect_Intensity = 1.0,
+	Effect_Density = 6,
+	Color_Hue = 0.08,
+	Color_Value = 1.0,
+	Sound_Volume = 0.45,
+	Sound_Pitch = 1.15
+}
+
+local state = {
+	Enabled = true,
+	Air_Mode = "LIMIT",
+	Climb_Top = true,
+	Drop_Y = false,
+	Edge_Guard = true,
+	Pre_Delay_Enabled = true,
+	Cooldown_Enabled = true,
+	Effect_Enabled = true,
+	Effect_Style = "PORTAL",
+	Complexity = "ELABORATE",
+	Aura_Enabled = true,
+	Portal_Touch_TP = true,
+	Expand_Nearby = true,
+	Sound_Enabled = true,
+	Sound_Mode = "GATE",
+	Action_Enabled = true
+}
+
+local lastDest = nil
+local lastTPClock = 0
+local lastRelayClock = 0
+local isChargingTP = false
+local isWarpingSmooth = false
+local activeChargeToken = 0
+local activeLinkPair = nil
+
+local uiPos = {
+	IconX = nil,
+	IconY = nil,
+	MenuX = nil,
+	MenuY = nil
+}
+
+local SAVE_FILE = "MagicTPTest_Config.json"
+local hasFileIO = (typeof(writefile) == "function" and typeof(readfile) == "function" and typeof(isfile) == "function")
+local envCache = (typeof(getgenv) == "function") and getgenv() or _G
+
+local function saveData()
+	local payload = {
+		config = {
+			Max_TP_Range = CONFIG.Max_TP_Range,
+			Safe_Height_Offset = CONFIG.Safe_Height_Offset,
+			Max_Map_Radius = CONFIG.Max_Map_Radius,
+			Pre_TP_Delay = CONFIG.Pre_TP_Delay,
+			TP_Cooldown = CONFIG.TP_Cooldown,
+			Expand_Radius = CONFIG.Expand_Radius,
+			Portal_Size = CONFIG.Portal_Size,
+			Portal_Duration = CONFIG.Portal_Duration,
+			Sphere_Size = CONFIG.Sphere_Size,
+			Effect_Intensity = CONFIG.Effect_Intensity,
+			Effect_Density = CONFIG.Effect_Density,
+			Color_Hue = CONFIG.Color_Hue,
+			Color_Value = CONFIG.Color_Value,
+			Sound_Volume = CONFIG.Sound_Volume,
+			Sound_Pitch = CONFIG.Sound_Pitch
+		},
+		state = {
+			Enabled = state.Enabled,
+			Air_Mode = state.Air_Mode,
+			Climb_Top = state.Climb_Top,
+			Drop_Y = state.Drop_Y,
+			Edge_Guard = state.Edge_Guard,
+			Pre_Delay_Enabled = state.Pre_Delay_Enabled,
+			Cooldown_Enabled = state.Cooldown_Enabled,
+			Effect_Enabled = state.Effect_Enabled,
+			Effect_Style = state.Effect_Style,
+			Complexity = state.Complexity,
+			Aura_Enabled = state.Aura_Enabled,
+			Portal_Touch_TP = state.Portal_Touch_TP,
+			Expand_Nearby = state.Expand_Nearby,
+			Sound_Enabled = state.Sound_Enabled,
+			Sound_Mode = state.Sound_Mode,
+			Action_Enabled = state.Action_Enabled
+		},
+		lastDest = lastDest and { lastDest.X, lastDest.Y, lastDest.Z } or nil,
+		uiPos = uiPos
+	}
+	envCache._MagicTPTestSaved = payload
+	if hasFileIO then
+		pcall(function()
+			writefile(SAVE_FILE, HttpService:JSONEncode(payload))
+		end)
+	end
+end
+
+local function loadData()
+	local decoded = nil
+	if hasFileIO then
+		pcall(function()
+			if isfile(SAVE_FILE) then
+				decoded = HttpService:JSONDecode(readfile(SAVE_FILE))
+			end
+		end)
+	end
+	if type(decoded) ~= "table" and type(envCache._MagicTPTestSaved) == "table" then
+		decoded = envCache._MagicTPTestSaved
+	end
+	if type(decoded) ~= "table" then return end
+
+	if type(decoded.config) == "table" then
+		if type(decoded.config.Max_TP_Range) == "number" then
+			CONFIG.Max_TP_Range = math.clamp(math.floor(decoded.config.Max_TP_Range + 0.5), 10, 50000)
+		end
+		if type(decoded.config.Safe_Height_Offset) == "number" then
+			CONFIG.Safe_Height_Offset = math.clamp(math.floor(decoded.config.Safe_Height_Offset * 10 + 0.5) / 10, 1, 20)
+		end
+		if type(decoded.config.Max_Map_Radius) == "number" then
+			CONFIG.Max_Map_Radius = math.clamp(math.floor(decoded.config.Max_Map_Radius + 0.5), 50, 100000)
+		end
+		if type(decoded.config.Pre_TP_Delay) == "number" then
+			CONFIG.Pre_TP_Delay = math.clamp(math.floor(decoded.config.Pre_TP_Delay * 100 + 0.5) / 100, 0, 30)
+		end
+		if type(decoded.config.TP_Cooldown) == "number" then
+			CONFIG.TP_Cooldown = math.clamp(math.floor(decoded.config.TP_Cooldown * 100 + 0.5) / 100, 0, 30)
+		end
+		if type(decoded.config.Expand_Radius) == "number" then
+			CONFIG.Expand_Radius = math.clamp(math.floor(decoded.config.Expand_Radius + 0.5), 4, 150)
+		end
+		if type(decoded.config.Portal_Size) == "number" then
+			CONFIG.Portal_Size = math.clamp(math.floor(decoded.config.Portal_Size * 10 + 0.5) / 10, 2, 40)
+		end
+		if type(decoded.config.Portal_Duration) == "number" then
+			CONFIG.Portal_Duration = math.clamp(math.floor(decoded.config.Portal_Duration * 100 + 0.5) / 100, 0.2, 30)
+		end
+		if type(decoded.config.Sphere_Size) == "number" then
+			CONFIG.Sphere_Size = math.clamp(math.floor(decoded.config.Sphere_Size * 10 + 0.5) / 10, 2, 50)
+		end
+		if type(decoded.config.Effect_Intensity) == "number" then
+			CONFIG.Effect_Intensity = math.clamp(math.floor(decoded.config.Effect_Intensity * 10 + 0.5) / 10, 0.2, 5)
+		end
+		if type(decoded.config.Effect_Density) == "number" then
+			CONFIG.Effect_Density = math.clamp(math.floor(decoded.config.Effect_Density + 0.5), 1, 24)
+		end
+		if type(decoded.config.Color_Hue) == "number" then
+			CONFIG.Color_Hue = math.clamp(decoded.config.Color_Hue, 0, 1)
+		end
+		if type(decoded.config.Color_Value) == "number" then
+			CONFIG.Color_Value = math.clamp(decoded.config.Color_Value, 0.2, 1)
+		end
+		if type(decoded.config.Sound_Volume) == "number" then
+			CONFIG.Sound_Volume = math.clamp(math.floor(decoded.config.Sound_Volume * 100 + 0.5) / 100, 0, 2)
+		end
+		if type(decoded.config.Sound_Pitch) == "number" then
+			CONFIG.Sound_Pitch = math.clamp(math.floor(decoded.config.Sound_Pitch * 100 + 0.5) / 100, 0.3, 3)
+		end
+	end
+
+	if type(decoded.state) == "table" then
+		if type(decoded.state.Enabled) == "boolean" then state.Enabled = decoded.state.Enabled end
+		if type(decoded.state.Air_Mode) == "string" and AIR_LABELS[decoded.state.Air_Mode] then state.Air_Mode = decoded.state.Air_Mode end
+		if type(decoded.state.Climb_Top) == "boolean" then state.Climb_Top = decoded.state.Climb_Top end
+		if type(decoded.state.Drop_Y) == "boolean" then state.Drop_Y = decoded.state.Drop_Y end
+		if type(decoded.state.Edge_Guard) == "boolean" then state.Edge_Guard = decoded.state.Edge_Guard end
+		if type(decoded.state.Pre_Delay_Enabled) == "boolean" then state.Pre_Delay_Enabled = decoded.state.Pre_Delay_Enabled end
+		if type(decoded.state.Cooldown_Enabled) == "boolean" then state.Cooldown_Enabled = decoded.state.Cooldown_Enabled end
+		if type(decoded.state.Effect_Enabled) == "boolean" then state.Effect_Enabled = decoded.state.Effect_Enabled end
+		if type(decoded.state.Effect_Style) == "string" and EFFECT_LABELS[decoded.state.Effect_Style] then state.Effect_Style = decoded.state.Effect_Style end
+		if type(decoded.state.Complexity) == "string" and COMPLEXITY_LABELS[decoded.state.Complexity] then state.Complexity = decoded.state.Complexity end
+		if type(decoded.state.Aura_Enabled) == "boolean" then state.Aura_Enabled = decoded.state.Aura_Enabled end
+		if type(decoded.state.Portal_Touch_TP) == "boolean" then state.Portal_Touch_TP = decoded.state.Portal_Touch_TP end
+		if type(decoded.state.Expand_Nearby) == "boolean" then state.Expand_Nearby = decoded.state.Expand_Nearby end
+		if type(decoded.state.Sound_Enabled) == "boolean" then state.Sound_Enabled = decoded.state.Sound_Enabled end
+		if type(decoded.state.Sound_Mode) == "string" and SOUND_LABELS[decoded.state.Sound_Mode] then state.Sound_Mode = decoded.state.Sound_Mode end
+		if type(decoded.state.Action_Enabled) == "boolean" then state.Action_Enabled = decoded.state.Action_Enabled end
+	end
+
+	if type(decoded.lastDest) == "table" and #decoded.lastDest == 3 then
+		local x, y, z = decoded.lastDest[1], decoded.lastDest[2], decoded.lastDest[3]
+		if type(x) == "number" and type(y) == "number" and type(z) == "number" then
+			lastDest = Vector3.new(x, y, z)
+		end
+	end
+
+	if type(decoded.uiPos) == "table" then
+		if type(decoded.uiPos.IconX) == "number" then uiPos.IconX = decoded.uiPos.IconX end
+		if type(decoded.uiPos.IconY) == "number" then uiPos.IconY = decoded.uiPos.IconY end
+		if type(decoded.uiPos.MenuX) == "number" then uiPos.MenuX = decoded.uiPos.MenuX end
+		if type(decoded.uiPos.MenuY) == "number" then uiPos.MenuY = decoded.uiPos.MenuY end
+	end
+end
+
+loadData()
 local function getPalette()
 	local h = math.clamp(CONFIG.Color_Hue, 0, 1)
 	local v = math.clamp(CONFIG.Color_Value, 0.2, 1)
@@ -325,255 +574,6 @@ local function createUnderfootAndOverheadPair(parent, originPos, destPos, flatLo
 	spawnBoltBetween(parent, underDoor.centerPos, overDoor.centerPos, pal.bolt, pal.core, 0.28, 1.0)
 	return underDoor, overDoor, overCF
 end
-local Players = game:GetService("Players")
-local UserInputService = game:GetService("UserInputService")
-local HttpService = game:GetService("HttpService")
-local RunService = game:GetService("RunService")
-local TweenService = game:GetService("TweenService")
-local Debris = game:GetService("Debris")
-local Camera = workspace.CurrentCamera
-
-local player = Players.LocalPlayer
-local playerGui = player:WaitForChild("PlayerGui")
-
-if playerGui:FindFirstChild("MagicTPTestUI") then
-	playerGui.MagicTPTestUI:Destroy()
-end
-
-local AIR_MODES = { "LIMIT", "NEAREST", "EDGE" }
-local AIR_LABELS = {
-	LIMIT = "Giới hạn khoảng cách",
-	NEAREST = "Gần nhất dọc đường",
-	EDGE = "Tới rìa map/đảo"
-}
-
-local EFFECT_STYLES = { "PORTAL", "WARP" }
-local EFFECT_LABELS = {
-	PORTAL = "Cổng A - B",
-	WARP = "Cầu ép & Sét"
-}
-
-local COMPLEXITY_MODES = { "MINIMAL", "STANDARD", "ELABORATE" }
-local COMPLEXITY_LABELS = {
-	MINIMAL = "Tối giản",
-	STANDARD = "Tiêu chuẩn",
-	ELABORATE = "Cầu kỳ"
-}
-
-local SOUND_MODES = { "SWIFT", "THUNDER", "GATE" }
-local SOUND_LABELS = {
-	SWIFT = "Vút nhanh",
-	THUNDER = "Sét giật",
-	GATE = "Cổng mở"
-}
-
-local SOUND_IDS = {
-	SWIFT = "rbxassetid://9118823105",
-	THUNDER = "rbxassetid://9114221580",
-	GATE = "rbxassetid://9118828562"
-}
-
-local CONFIG = {
-	Max_TP_Range = 250,
-	Safe_Height_Offset = 3.2,
-	Max_Map_Radius = 1500,
-	Pre_TP_Delay = 1.5,
-	TP_Cooldown = 0.35,
-	Expand_Radius = 18,
-	Portal_Size = 6.5,
-	Portal_Duration = 3.5,
-	Sphere_Size = 9.0,
-	Effect_Intensity = 1.0,
-	Effect_Density = 6,
-	Color_Hue = 0.08,
-	Color_Value = 1.0,
-	Sound_Volume = 0.45,
-	Sound_Pitch = 1.15
-}
-
-local state = {
-	Enabled = true,
-	Air_Mode = "LIMIT",
-	Climb_Top = true,
-	Drop_Y = false,
-	Edge_Guard = true,
-	Pre_Delay_Enabled = true,
-	Cooldown_Enabled = true,
-	Effect_Enabled = true,
-	Effect_Style = "PORTAL",
-	Complexity = "ELABORATE",
-	Aura_Enabled = true,
-	Portal_Touch_TP = true,
-	Expand_Nearby = true,
-	Sound_Enabled = true,
-	Sound_Mode = "GATE",
-	Action_Enabled = true
-}
-
-local lastDest = nil
-local lastTPClock = 0
-local lastRelayClock = 0
-local isChargingTP = false
-local isWarpingSmooth = false
-local activeChargeToken = 0
-local activeLinkPair = nil
-
-local uiPos = {
-	IconX = nil,
-	IconY = nil,
-	MenuX = nil,
-	MenuY = nil
-}
-
-local SAVE_FILE = "MagicTPTest_Config.json"
-local hasFileIO = (typeof(writefile) == "function" and typeof(readfile) == "function" and typeof(isfile) == "function")
-local envCache = (typeof(getgenv) == "function") and getgenv() or _G
-
-local function saveData()
-	local payload = {
-		config = {
-			Max_TP_Range = CONFIG.Max_TP_Range,
-			Safe_Height_Offset = CONFIG.Safe_Height_Offset,
-			Max_Map_Radius = CONFIG.Max_Map_Radius,
-			Pre_TP_Delay = CONFIG.Pre_TP_Delay,
-			TP_Cooldown = CONFIG.TP_Cooldown,
-			Expand_Radius = CONFIG.Expand_Radius,
-			Portal_Size = CONFIG.Portal_Size,
-			Portal_Duration = CONFIG.Portal_Duration,
-			Sphere_Size = CONFIG.Sphere_Size,
-			Effect_Intensity = CONFIG.Effect_Intensity,
-			Effect_Density = CONFIG.Effect_Density,
-			Color_Hue = CONFIG.Color_Hue,
-			Color_Value = CONFIG.Color_Value,
-			Sound_Volume = CONFIG.Sound_Volume,
-			Sound_Pitch = CONFIG.Sound_Pitch
-		},
-		state = {
-			Enabled = state.Enabled,
-			Air_Mode = state.Air_Mode,
-			Climb_Top = state.Climb_Top,
-			Drop_Y = state.Drop_Y,
-			Edge_Guard = state.Edge_Guard,
-			Pre_Delay_Enabled = state.Pre_Delay_Enabled,
-			Cooldown_Enabled = state.Cooldown_Enabled,
-			Effect_Enabled = state.Effect_Enabled,
-			Effect_Style = state.Effect_Style,
-			Complexity = state.Complexity,
-			Aura_Enabled = state.Aura_Enabled,
-			Portal_Touch_TP = state.Portal_Touch_TP,
-			Expand_Nearby = state.Expand_Nearby,
-			Sound_Enabled = state.Sound_Enabled,
-			Sound_Mode = state.Sound_Mode,
-			Action_Enabled = state.Action_Enabled
-		},
-		lastDest = lastDest and { lastDest.X, lastDest.Y, lastDest.Z } or nil,
-		uiPos = uiPos
-	}
-	envCache._MagicTPTestSaved = payload
-	if hasFileIO then
-		pcall(function()
-			writefile(SAVE_FILE, HttpService:JSONEncode(payload))
-		end)
-	end
-end
-
-local function loadData()
-	local decoded = nil
-	if hasFileIO then
-		pcall(function()
-			if isfile(SAVE_FILE) then
-				decoded = HttpService:JSONDecode(readfile(SAVE_FILE))
-			end
-		end)
-	end
-	if type(decoded) ~= "table" and type(envCache._MagicTPTestSaved) == "table" then
-		decoded = envCache._MagicTPTestSaved
-	end
-	if type(decoded) ~= "table" then return end
-
-	if type(decoded.config) == "table" then
-		if type(decoded.config.Max_TP_Range) == "number" then
-			CONFIG.Max_TP_Range = math.clamp(math.floor(decoded.config.Max_TP_Range + 0.5), 10, 50000)
-		end
-		if type(decoded.config.Safe_Height_Offset) == "number" then
-			CONFIG.Safe_Height_Offset = math.clamp(math.floor(decoded.config.Safe_Height_Offset * 10 + 0.5) / 10, 1, 20)
-		end
-		if type(decoded.config.Max_Map_Radius) == "number" then
-			CONFIG.Max_Map_Radius = math.clamp(math.floor(decoded.config.Max_Map_Radius + 0.5), 50, 100000)
-		end
-		if type(decoded.config.Pre_TP_Delay) == "number" then
-			CONFIG.Pre_TP_Delay = math.clamp(math.floor(decoded.config.Pre_TP_Delay * 100 + 0.5) / 100, 0, 30)
-		end
-		if type(decoded.config.TP_Cooldown) == "number" then
-			CONFIG.TP_Cooldown = math.clamp(math.floor(decoded.config.TP_Cooldown * 100 + 0.5) / 100, 0, 30)
-		end
-		if type(decoded.config.Expand_Radius) == "number" then
-			CONFIG.Expand_Radius = math.clamp(math.floor(decoded.config.Expand_Radius + 0.5), 4, 150)
-		end
-		if type(decoded.config.Portal_Size) == "number" then
-			CONFIG.Portal_Size = math.clamp(math.floor(decoded.config.Portal_Size * 10 + 0.5) / 10, 2, 40)
-		end
-		if type(decoded.config.Portal_Duration) == "number" then
-			CONFIG.Portal_Duration = math.clamp(math.floor(decoded.config.Portal_Duration * 100 + 0.5) / 100, 0.2, 30)
-		end
-		if type(decoded.config.Sphere_Size) == "number" then
-			CONFIG.Sphere_Size = math.clamp(math.floor(decoded.config.Sphere_Size * 10 + 0.5) / 10, 2, 50)
-		end
-		if type(decoded.config.Effect_Intensity) == "number" then
-			CONFIG.Effect_Intensity = math.clamp(math.floor(decoded.config.Effect_Intensity * 10 + 0.5) / 10, 0.2, 5)
-		end
-		if type(decoded.config.Effect_Density) == "number" then
-			CONFIG.Effect_Density = math.clamp(math.floor(decoded.config.Effect_Density + 0.5), 1, 24)
-		end
-		if type(decoded.config.Color_Hue) == "number" then
-			CONFIG.Color_Hue = math.clamp(decoded.config.Color_Hue, 0, 1)
-		end
-		if type(decoded.config.Color_Value) == "number" then
-			CONFIG.Color_Value = math.clamp(decoded.config.Color_Value, 0.2, 1)
-		end
-		if type(decoded.config.Sound_Volume) == "number" then
-			CONFIG.Sound_Volume = math.clamp(math.floor(decoded.config.Sound_Volume * 100 + 0.5) / 100, 0, 2)
-		end
-		if type(decoded.config.Sound_Pitch) == "number" then
-			CONFIG.Sound_Pitch = math.clamp(math.floor(decoded.config.Sound_Pitch * 100 + 0.5) / 100, 0.3, 3)
-		end
-	end
-
-	if type(decoded.state) == "table" then
-		if type(decoded.state.Enabled) == "boolean" then state.Enabled = decoded.state.Enabled end
-		if type(decoded.state.Air_Mode) == "string" and AIR_LABELS[decoded.state.Air_Mode] then state.Air_Mode = decoded.state.Air_Mode end
-		if type(decoded.state.Climb_Top) == "boolean" then state.Climb_Top = decoded.state.Climb_Top end
-		if type(decoded.state.Drop_Y) == "boolean" then state.Drop_Y = decoded.state.Drop_Y end
-		if type(decoded.state.Edge_Guard) == "boolean" then state.Edge_Guard = decoded.state.Edge_Guard end
-		if type(decoded.state.Pre_Delay_Enabled) == "boolean" then state.Pre_Delay_Enabled = decoded.state.Pre_Delay_Enabled end
-		if type(decoded.state.Cooldown_Enabled) == "boolean" then state.Cooldown_Enabled = decoded.state.Cooldown_Enabled end
-		if type(decoded.state.Effect_Enabled) == "boolean" then state.Effect_Enabled = decoded.state.Effect_Enabled end
-		if type(decoded.state.Effect_Style) == "string" and EFFECT_LABELS[decoded.state.Effect_Style] then state.Effect_Style = decoded.state.Effect_Style end
-		if type(decoded.state.Complexity) == "string" and COMPLEXITY_LABELS[decoded.state.Complexity] then state.Complexity = decoded.state.Complexity end
-		if type(decoded.state.Aura_Enabled) == "boolean" then state.Aura_Enabled = decoded.state.Aura_Enabled end
-		if type(decoded.state.Portal_Touch_TP) == "boolean" then state.Portal_Touch_TP = decoded.state.Portal_Touch_TP end
-		if type(decoded.state.Expand_Nearby) == "boolean" then state.Expand_Nearby = decoded.state.Expand_Nearby end
-		if type(decoded.state.Sound_Enabled) == "boolean" then state.Sound_Enabled = decoded.state.Sound_Enabled end
-		if type(decoded.state.Sound_Mode) == "string" and SOUND_LABELS[decoded.state.Sound_Mode] then state.Sound_Mode = decoded.state.Sound_Mode end
-		if type(decoded.state.Action_Enabled) == "boolean" then state.Action_Enabled = decoded.state.Action_Enabled end
-	end
-
-	if type(decoded.lastDest) == "table" and #decoded.lastDest == 3 then
-		local x, y, z = decoded.lastDest[1], decoded.lastDest[2], decoded.lastDest[3]
-		if type(x) == "number" and type(y) == "number" and type(z) == "number" then
-			lastDest = Vector3.new(x, y, z)
-		end
-	end
-
-	if type(decoded.uiPos) == "table" then
-		if type(decoded.uiPos.IconX) == "number" then uiPos.IconX = decoded.uiPos.IconX end
-		if type(decoded.uiPos.IconY) == "number" then uiPos.IconY = decoded.uiPos.IconY end
-		if type(decoded.uiPos.MenuX) == "number" then uiPos.MenuX = decoded.uiPos.MenuX end
-		if type(decoded.uiPos.MenuY) == "number" then uiPos.MenuY = decoded.uiPos.MenuY end
-	end
-end
-
-loadData()
 local function runPreChargeSphere(parent, hrp, delaySec, sphereDiameter, pal)
 	if delaySec <= 0.01 or not hrp then
 		if hrp and state.Effect_Enabled then
